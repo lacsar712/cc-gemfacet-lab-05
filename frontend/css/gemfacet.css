@@ -145,3 +145,25 @@ table.data th, table.data td {
   .gem-shell { grid-template-columns: 1fr; }
   .gem-aside { position: relative; height: auto; grid-template-columns: 56px 1fr; }
 }
+.gate-lamps { display: flex; flex-direction: column; gap: 0.45rem; }
+.gate-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+  background: #120a1e;
+  font-size: 0.86rem;
+}
+.gate-row .lamp-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
+.gate-row.lamp-red { border-left-color: var(--bad); }
+.gate-row.lamp-red .lamp-dot { background: var(--bad); box-shadow: 0 0 8px rgba(224,112,144,0.7); }
+.gate-row.lamp-green { border-left-color: var(--ok); }
+.gate-row.lamp-green .lamp-dot { background: var(--ok); box-shadow: 0 0 8px rgba(95,208,165,0.7); }
+.gate-bucket { color: var(--cyan); font-weight: 600; }
+.gate-face { color: var(--muted); }
+.gate-reasons { color: var(--bad); font-weight: 600; }
+.gate-reasons.muted { color: var(--muted); font-weight: 400; }

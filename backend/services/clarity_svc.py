@@ -2,9 +2,11 @@
 """宝石切磨鉴证台 · 净度鉴级（宝石切磨主链，非渥堆/轧染/矿样同骨）。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import gem_gate
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -37,6 +39,11 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
         raise ValueError("status不能为空")
     data["grade"] = float(data["grade"])
 
+    # FC-PAD-03：精琢未齐禁开净度正式鉴级——鉴级席只挡未齐鉴净度
+    gate = gem_gate.facet_gate(str(data.get("stone_no")))
+    if not gate["aligned"]:
+        raise ValueError("精琢未齐，禁开净度鉴级：" + "；".join(gate["reasons"]))
+
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     if 'actor' in ['clarity_no', 'stone_no', 'grade', 'rank', 'status', 'note', 'actor', 'created_at', 'updated_at']:
@@ -45,13 +52,31 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
     with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO clarity_grade (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
-    audit("clarity_grade", item_id, "create", "净度鉴级写入", actor)
+        # 同颗鉴级单套：预查给友好拒因，唯一索引兜底并发双写
+        exists = conn.execute(
+            "SELECT id, clarity_no FROM clarity_grade WHERE stone_no=?",
+            (data.get("stone_no"),),
+        ).fetchone()
+        if exists:
+            raise ValueError(
+                f"同颗原石已有净度鉴级单套（{exists['clarity_no']}），禁止叠印第二份鉴级档"
+            )
+        try:
+            cur = conn.execute(
+                "INSERT INTO clarity_grade (" + ", ".join(cols) + ") VALUES (" + ph + ")",
+                values,
+            )
+            item_id = int(cur.lastrowid)
+            # 同事务双写：业务行与审计账册一起落，失败整体回滚（账实联剔）
+            conn.execute(
+                "INSERT INTO audit_trail(entity, entity_id, action, detail, actor, created_at)"
+                " VALUES (?,?,?,?,?,?)",
+                ("clarity_grade", item_id, "create", "净度鉴级写入", data["actor"], now_iso()),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError("同颗原石已有净度鉴级单套，禁止叠印第二份鉴级档") from exc
     item = get_item(item_id)
     if not item:
         raise ValueError("写入后读取失败")
@@ -103,6 +128,8 @@ def page_bundle() -> dict[str, Any]:
         "table": "clarity_grade",
         "summary": summarize(),
         "note": "净度鉴级写口只服务本工序；下游可读须走 gem_gate 联读。",
+        # FC-PAD-03：拒因/齐套灯贴在净度条，未齐红与已鉴绿分桶，不叠印
+        "gates": gem_gate.grading_lamps(),
     }
 
 

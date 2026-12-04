@@ -122,6 +122,7 @@ window.GF = {
           this.renderTable(document.getElementById("data-table"), data.items || [], cfg.preferredKeys);
           const box = document.getElementById("summary-box");
           if (box) box.textContent = JSON.stringify({ summary: data.summary, page: data.page }, null, 2);
+          if (typeof cfg.onAfterLoad === "function") cfg.onAfterLoad(data);
           await this.loadTriageHint("triage-hint");
         } catch (ex) { this.flash(String(ex.message || ex), true); }
       };

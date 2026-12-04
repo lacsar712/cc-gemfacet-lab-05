@@ -13,6 +13,54 @@ def list_items(limit: int = 200) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+# ---- FC-PAD-03：精琢齐套门（权威口径，下游联读只认这里） ----
+REQUIRED_FACE_COUNT = 52
+
+
+def latest_facet(stone_no: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM facet_cut WHERE stone_no=? ORDER BY id DESC LIMIT 1", (stone_no,)
+        ).fetchone()
+    return dict(r) if r else None
+
+
+def is_aligned(facet: dict[str, Any] | None) -> bool:
+    """齐套须同时满足：状态=精琢齐 且 面数>=52；只看面数或只看状态都是假绿。"""
+    return bool(
+        facet
+        and facet.get("status") == "精琢齐"
+        and int(float(facet.get("face_count") or 0)) >= REQUIRED_FACE_COUNT
+    )
+
+
+def facet_gate(stone_no: str) -> dict[str, Any]:
+    f = latest_facet(stone_no)
+    reasons: list[str] = []
+    if not f:
+        reasons.append("尚无精琢记录")
+        face_count = 0
+        facet_status = None
+    else:
+        face_count = int(float(f.get("face_count") or 0))
+        facet_status = f.get("status")
+        if facet_status == "精琢中":
+            reasons.append("精琢仍未齐")
+        elif facet_status != "精琢齐":
+            reasons.append("精琢未齐")
+        if face_count < REQUIRED_FACE_COUNT:
+            reasons.append(f"琢面数未满{REQUIRED_FACE_COUNT}面（实{face_count}面）")
+    aligned = is_aligned(f)
+    return {
+        "stone_no": stone_no,
+        "aligned": aligned,
+        "lamp": "green" if aligned else "red",
+        "face_count": face_count,
+        "facet_status": facet_status,
+        "reasons": [] if aligned else reasons,
+    }
+
+
 def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM facet_cut WHERE id=?", (item_id,)).fetchone()

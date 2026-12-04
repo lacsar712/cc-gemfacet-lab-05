@@ -112,6 +112,9 @@ CREATE TABLE IF NOT EXISTS audit_trail (
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+-- FC-PAD-03：同颗原石只允许一套净度鉴级档，并发落档由唯一索引兜底，禁止叠印
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clarity_grade_stone_single
+    ON clarity_grade(stone_no);
 """
 
 BUSINESS_TABLES = (

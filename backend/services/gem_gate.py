@@ -3,6 +3,7 @@
 from __future__ import annotations
 from typing import Any
 from db import connect
+from services import facet_svc
 
 def _one(sql: str, args: tuple[Any, ...]) -> dict[str, Any] | None:
     with connect() as conn:
@@ -19,7 +20,8 @@ def latest_rough(stone_no: str):
     return _one("SELECT * FROM rough_grind WHERE stone_no=? ORDER BY id DESC LIMIT 1", (stone_no,))
 
 def latest_facet(stone_no: str):
-    return _one("SELECT * FROM facet_cut WHERE stone_no=? ORDER BY id DESC LIMIT 1", (stone_no,))
+    # FC-PAD-03：精琢读面统一走 facet_svc，联读不私存口径
+    return facet_svc.latest_facet(stone_no)
 
 def latest_clarity(stone_no: str):
     return _one("SELECT * FROM clarity_grade WHERE stone_no=? ORDER BY id DESC LIMIT 1", (stone_no,))
@@ -46,12 +48,51 @@ def rough_done(stone_no: str) -> bool:
     return bool(r and r.get("status") == "粗磨完工")
 
 def facet_aligned(stone_no: str) -> bool:
-    f = latest_facet(stone_no)
-    return bool(f and f.get("status") == "精琢齐" and int(f.get("face_count") or 0) >= 52)
+    # 权威口径来自 facet_svc.facet_gate，联读不再自行拼旗
+    return bool(facet_gate(stone_no)["aligned"])
+
+def facet_gate(stone_no: str) -> dict[str, Any]:
+    """精琢齐套门：facet_svc 单一口径，绿灯只认 状态=精琢齐 且 面数>=52。"""
+    return facet_svc.facet_gate(stone_no)
 
 def clarity_pass(stone_no: str) -> bool:
     c = latest_clarity(stone_no)
     return bool(c and c.get("status") == "净度已过" and c.get("rank") in ("FL", "VVS", "VS", "SI"))
+
+
+def grading_lamps() -> list[dict[str, Any]]:
+    """FC-PAD-03：鉴级席齐套灯，把未齐（红）与已鉴（绿正式集合）拆桶，禁止叠印。"""
+    with connect() as conn:
+        stones = [dict(r) for r in conn.execute(
+            "SELECT stone_no FROM stone_intake ORDER BY id ASC"
+        ).fetchall()]
+    lamps: list[dict[str, Any]] = []
+    for row in stones:
+        stone_no = str(row["stone_no"])
+        gate = facet_gate(stone_no)
+        c = latest_clarity(stone_no)
+        graded = bool(c and c.get("status") == "净度已过")
+        if not gate["aligned"]:
+            bucket = "unaligned"          # 未齐：只读归档，永不进可鉴绿
+            lamp = "red"
+        elif graded:
+            bucket = "graded"             # 已鉴正式集合
+            lamp = "green"
+        else:
+            bucket = "ready"              # 齐套待鉴
+            lamp = "green"
+        lamps.append({
+            "stone_no": stone_no,
+            "lamp": lamp,
+            "bucket": bucket,
+            "aligned": gate["aligned"],
+            "face_count": gate["face_count"],
+            "facet_status": gate["facet_status"],
+            "reasons": gate["reasons"],
+            "clarity_no": c.get("clarity_no") if c else None,
+            "clarity_status": c.get("status") if c else None,
+        })
+    return lamps
 
 def carat_done(stone_no: str) -> bool:
     w = latest_carat(stone_no)
@@ -82,13 +123,9 @@ def explain_blockers(stone_no: str) -> list[str]:
         reasons.append("粗磨仍在进行")
     elif r.get("status") != "粗磨完工":
         reasons.append(f"粗磨状态异常：{r.get('status')}")
-    f = latest_facet(stone_no)
-    if not f:
-        reasons.append("尚无精琢记录")
-    elif f.get("status") == "精琢中":
-        reasons.append("精琢仍未齐")
-    elif f.get("status") != "精琢齐":
-        reasons.append("精琢未齐")
+    # FC-PAD-03：精琢阻断原因直接采用 facet_svc 齐套门，避免联读另起口径
+    for reason in facet_gate(stone_no)["reasons"]:
+        reasons.append(reason)
     c = latest_clarity(stone_no)
     if not c:
         reasons.append("尚无净度鉴级")
